@@ -879,10 +879,10 @@ function renderHome(){
     startPractice("随机刷题（50 题）", ids, 0);
   });
   $("btnDue").addEventListener("click", function(){
-    startPractice("今日到期复习", idsWhere(function(id){ return isDue(id); }), 0);
+    startPractice("今日到期复习", idsWhere(function(id){ return isDue(id); }), 0, false, true);
   });
   $("btnWrong").addEventListener("click", function(){
-    startPractice("只刷错题", idsWhere(function(id){ return isWrong(id); }), 0);
+    startPractice("只刷错题", idsWhere(function(id){ return isWrong(id); }), 0, false, true);
   });
   $("btnNew").addEventListener("click", function(){
     startPractice("只刷没做过的", idsWhere(function(id){
@@ -912,7 +912,7 @@ function continueLast(fromNav){
   if (S.last && S.last.ids && S.last.ids.length){
     var ids = S.last.ids.filter(function(id){ return QMAP[id]; });
     if (ids.length){
-      startPractice(S.last.title || "继续上次", ids, Math.min(S.last.idx || 0, ids.length - 1), true);
+      startPractice(S.last.title || "继续上次", ids, Math.min(S.last.idx || 0, ids.length - 1), true, !!S.last.fresh);
       return;
     }
   }
@@ -939,12 +939,15 @@ function restoredJudged(id){
           ok: ok, gaveUp: !!t.gaveUp,
           legacy: (t.mine === null || t.mine === undefined) && !t.gaveUp};
 }
-function startPractice(title, ids, idx, keepLast){
+function startPractice(title, ids, idx, keepLast, fresh){
   if (!ids.length){ toast("这里暂时没有题"); return; }
-  practice = {title:title, ids:ids.slice(), idx:idx || 0, judged:{}, picked:{}, fillVal:{}};
-  /* 刷新 / 重进章节后，已答题直接恢复当时的选择与解析（回顾状态），
-     只有点「重练本组」或单题「再练一次」才清掉回到初始。未确认的多选勾选、填空草稿也一并恢复。 */
-  practice.ids.forEach(function(id){
+  practice = {title:title, ids:ids.slice(), idx:idx || 0, judged:{}, picked:{}, fillVal:{}, fresh:!!fresh};
+  /* 章节等普通练习：刷新 / 重进后已答题直接恢复当时的选择与解析（回顾状态），
+     只有点「重练本组」或单题「再练一次」才清掉回到初始。未确认的多选勾选、填空草稿也一并恢复。
+     错题练习（fresh）：一律空白重做，不恢复之前的选择、答案和草稿，重新作答后才判分展开；
+     本次会话内答过的题往回翻能看到本次结果，退出重进又是空白。持久化记录本身不动，
+     未重答的错题保持原样，章节练习里仍能回顾之前的选择。 */
+  if (!fresh) practice.ids.forEach(function(id){
     var j = restoredJudged(id);
     if (j){ practice.judged[id] = j; return; }
     var t = peek(id);
@@ -955,7 +958,7 @@ function startPractice(title, ids, idx, keepLast){
   });
   view = "practice";
   if (!keepLast){
-    S.last = {title:title, ids:practice.ids, idx:practice.idx};
+    S.last = {title:title, ids:practice.ids, idx:practice.idx, fresh:practice.fresh};
     save();
   }
   renderPractice();
@@ -1227,7 +1230,7 @@ function bindPractice(){
 function gotoIdx(i){
   if (i < 0 || i >= practice.ids.length) return;
   practice.idx = i;
-  S.last = {title:practice.title, ids:practice.ids, idx:i};
+  S.last = {title:practice.title, ids:practice.ids, idx:i, fresh:!!practice.fresh};
   save();
   renderPractice();
   window.scrollTo(0, 0);
@@ -1261,7 +1264,7 @@ function redoGroup(){
   practice.picked = {};
   practice.fillVal = {};
   practice.idx = 0;
-  S.last = {title:practice.title, ids:practice.ids, idx:0};
+  S.last = {title:practice.title, ids:practice.ids, idx:0, fresh:!!practice.fresh};
   save();
   renderPractice();
   refreshChrome();
@@ -1295,7 +1298,7 @@ function judgeCurrent(mine, gaveUp){
   practice.judged[id] = {mine:mine, ok:ok, gaveUp:!!gaveUp, conquered:conquered};
   /* 判分后松开焦点，免得回车误触顶栏等残留焦点按钮，Enter 才能稳定跳下一题 */
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  S.last = {title:practice.title, ids:practice.ids, idx:practice.idx};
+  S.last = {title:practice.title, ids:practice.ids, idx:practice.idx, fresh:!!practice.fresh};
   save();
   renderPractice();
   refreshChrome();
@@ -1335,7 +1338,7 @@ function bindWrongItems(root, queueIds){
           var act = this.getAttribute("data-act");
           if (act === "practice"){
             var ids = queueIds && queueIds.length ? queueIds : [id];
-            startPractice(view === "fav" ? "收藏练习" : "错题重练", ids, Math.max(0, ids.indexOf(id)));
+            startPractice(view === "fav" ? "收藏练习" : "错题重练", ids, Math.max(0, ids.indexOf(id)), false, view !== "fav");
           } else if (act === "fav"){
             var st = qst(id); st.fav = !st.fav; save(); go(view);
           } else if (act === "remove"){
@@ -1392,17 +1395,17 @@ function renderWrong(){
   }
   $("viewRoot").innerHTML = html;
   var all = $("btnAllWrong"), due = $("btnDueWrong"), sh = $("btnShuffleWrong");
-  if (all) all.addEventListener("click", function(){ startPractice("错题重练", wrongIds, 0); });
+  if (all) all.addEventListener("click", function(){ startPractice("错题重练", wrongIds, 0, false, true); });
   if (due) due.addEventListener("click", function(){
-    startPractice("今日到期复习", idsWhere(function(id){ return isDue(id); }), 0);
+    startPractice("今日到期复习", idsWhere(function(id){ return isDue(id); }), 0, false, true);
   });
-  if (sh) sh.addEventListener("click", function(){ startPractice("错题重练（打乱）", shuffle(wrongIds), 0); });
+  if (sh) sh.addEventListener("click", function(){ startPractice("错题重练（打乱）", shuffle(wrongIds), 0, false, true); });
   var gbtns = $("viewRoot").querySelectorAll("[data-group]");
   for (var i = 0; i < gbtns.length; i++){
     gbtns[i].addEventListener("click", function(){
       var si = parseInt(this.getAttribute("data-group"), 10);
       var group = wrongIds.filter(function(id){ return QMAP[id].setIdx === si; });
-      startPractice("错题重练 · " + SETS[si].name, group, 0);
+      startPractice("错题重练 · " + SETS[si].name, group, 0, false, true);
     });
   }
   bindCollapsibles($("viewRoot"));
