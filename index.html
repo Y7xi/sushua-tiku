@@ -332,6 +332,17 @@
     .round-head .sub{display:none;}
   }
   /* modal / toast */
+  .io-menu{position:fixed;top:calc(var(--topbar) + 8px);right:12px;z-index:80;width:min(320px,92vw);
+    background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:8px;
+    box-shadow:0 18px 50px rgba(0,0,0,.45);display:none;}
+  .io-menu.show{display:block;}
+  .io-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);
+    border-radius:11px;padding:11px 13px;cursor:pointer;}
+  .io-item:hover{background:var(--hover-bg);}
+  .io-item b{display:block;font-size:15px;margin-bottom:2px;}
+  .io-item span{display:block;font-size:12.5px;color:var(--soft);line-height:1.45;}
+  .io-item.danger b{color:var(--red-ink);}
+  .io-sep{height:1px;background:var(--line);margin:6px 4px;}
   .modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;display:none;align-items:center;justify-content:center;padding:20px;}
   .modal-mask.show{display:flex;}
   .modal{background:var(--panel);border:1px solid var(--line2);border-radius:18px;padding:24px;max-width:440px;width:100%;}
@@ -351,7 +362,7 @@
     #menuBtn{display:inline-flex;padding:6px 11px;}
     .navbtn{padding:6px 8px;font-size:15px;min-height:36px;gap:5px;}
     .badge{font-size:11.5px;padding:0 6px;line-height:18px;min-width:19px;}
-    #downloadBtn{margin-left:auto;padding:5px 12px;min-height:32px;font-size:13.5px;}
+    #ioBtn{margin-left:auto;padding:5px 12px;min-height:32px;font-size:13.5px;}
     .sidebar{display:none;width:min(84vw,320px) !important;box-shadow:20px 0 50px rgba(0,0,0,.5);}
     body.drawer-open .sidebar{display:flex;}
     body.drawer-open .backdrop{display:block;}
@@ -369,7 +380,7 @@
     .qcard{padding:20px 18px;}
     h1.page{font-size:26px;}
     .pill{padding:10px 17px;font-size:15px;}
-    #downloadBtn .dl-text{display:none;}
+    #ioBtn .io-text{display:none;}
   }
 </style>
 </head>
@@ -386,8 +397,16 @@
   <div class="spacer"></div>
   <span class="topstat" id="topStat"></span>
   <button class="iconbtn" id="themeBtn" type="button" title="切换白色 / 黑色背景" aria-label="切换白色 / 黑色背景" aria-pressed="false">☀ 白色</button>
-  <button class="iconbtn" id="downloadBtn" type="button" title="下载单文件，离线也能打开">↓<span class="dl-text"> 下载本地版（单文件）</span></button>
+  <button class="iconbtn" id="ioBtn" type="button" title="导出 / 导入 / 清空记录" aria-haspopup="true" aria-expanded="false">⇅<span class="io-text"> 导入导出</span></button>
 </header>
+<div class="io-menu" id="ioMenu" role="menu" aria-label="导入导出菜单">
+  <button class="io-item" id="ioExport" type="button"><b>导出记录</b><span>把当前错题集、收藏和做题进度下载成一个备份文件</span></button>
+  <div class="io-sep"></div>
+  <button class="io-item" id="ioImportMerge" type="button"><b>导入记录 · 新增合并</b><span>把别的电脑的记录补进来，本机已有的不冲掉；同一道题取最近一次作答</span></button>
+  <button class="io-item" id="ioImportOverwrite" type="button"><b>导入记录 · 覆盖</b><span>用备份文件整份替换本机记录（导入前会再确认）</span></button>
+  <div class="io-sep"></div>
+  <button class="io-item danger" id="ioClear" type="button"><b>清空记录</b><span>清空全部答题记录、错题和收藏（会先确认）</span></button>
+</div>
 
 <div class="shell">
   <aside class="sidebar" id="sidebar">
@@ -2088,16 +2107,17 @@ function renderBank(){
     + '<h2 class="bank-sec-title">记录管理</h2>'
     + '<p class="page-sub" style="margin-bottom:16px">记录保存在这台设备的浏览器里，换设备前先导出备份。</p>'
     + '<div class="manage"><h2>导出 / 导入备份（新版记录）</h2>'
-    + '<p>备份包含逐题对错、最近一次作答选择、错题集、连对进度、复习到期日、收藏和上次进度。导入会覆盖当前新版记录。</p>'
+    + '<p>备份包含逐题对错、最近一次作答选择、错题集、连对进度、复习到期日、收藏和上次进度。新增合并导入把备份补进来、不冲掉本机记录；覆盖导入整份替换本机记录（会先确认）。右上角「导入导出」里也能操作。</p>'
     + '<div class="btnrow" style="margin-bottom:0">'
     + '<button class="pill primary" id="btnExport" type="button">导出备份（JSON 文件）</button>'
-    + '<button class="pill" id="btnImportFile" type="button">从文件导入备份</button></div></div>'
+    + '<button class="pill" id="btnImportMerge" type="button">新增合并导入</button>'
+     + '<button class="pill" id="btnImportOverwrite" type="button">覆盖导入</button></div></div>'
     + '<div class="manage"><h2>粘贴导入</h2>'
     + '<p>把备份 JSON 粘贴到下面，或粘贴旧版的记录文本（旧版 localStorage 键 <b>' + OLD_KEY + '</b> 的值），'
     + '点对应按钮即可。旧版记录会按「最近一次作答对错」迁移：答错的进错题集。</p>'
     + '<textarea id="pasteBox" placeholder="在这里粘贴 JSON 文本"></textarea>'
     + '<div class="btnrow" style="margin-bottom:0">'
-    + '<button class="pill" id="btnImportPaste" type="button">导入为新版备份</button>'
+    + '<button class="pill" id="btnImportPaste" type="button">覆盖导入为新版备份</button>'
     + '<button class="pill" id="btnImportOld" type="button">导入旧版记录并迁移</button></div></div>'
     + '<div class="manage"><h2>本地版文件</h2>'
     + '<p>下载一份单文件 HTML 到电脑或手机，断网也能打开刷题（记录存在打开它的那个浏览器里）。</p>'
@@ -2144,23 +2164,16 @@ function renderBank(){
   });
   updateBankList();
   $("btnExport").addEventListener("click", exportBackup);
-  $("btnImportFile").addEventListener("click", function(){ $("fileInput").click(); });
+  $("btnImportMerge").addEventListener("click", function(){ pickImportFile("merge"); });
+  $("btnImportOverwrite").addEventListener("click", function(){ pickImportFile("overwrite"); });
   $("btnImportPaste").addEventListener("click", function(){
-    importBackupText($("pasteBox").value);
+    importBackupText($("pasteBox").value, "overwrite");
   });
   $("btnImportOld").addEventListener("click", function(){
     importOldText($("pasteBox").value);
   });
   $("btnDownload2").addEventListener("click", downloadSelf);
-  $("btnReset").addEventListener("click", function(){
-    showModal("清空全部新版记录", "答题记录、错题集、收藏都会被清空，不能恢复。确定吗？", "清空", function(){
-      var ui = S.ui;
-      S = blankState(); S.ui = ui; S.migratedOld = true;
-      S.resetAt = Date.now(); sessionBase = S.resetAt;
-      practice = null;
-      save(true); go("bank"); toast("已清空");
-    });
-  });
+  $("btnReset").addEventListener("click", function(){ clearAllRecords("bank"); });
 }
 function exportBackup(){
   var payload = {app:"zsben-quiz-v2", exportedAt:new Date().toISOString(), state:S};
@@ -2171,19 +2184,65 @@ function exportBackup(){
   a.download = "速刷题库备份-" + todayStr(0) + ".json";
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
-  toast("备份已下载，换设备时在「题库」里导入");
+  toast("记录已导出，换设备时点右上角「导入导出」导入");
 }
-function importBackupText(text){
+var pendingImportMode = "overwrite";   /* merge 新增合并 / overwrite 覆盖 */
+function pickImportFile(mode){
+  pendingImportMode = mode === "merge" ? "merge" : "overwrite";
+  $("fileInput").click();
+}
+/* 新增合并：逐题合并，别的电脑做过的章节补进来，本机已有的不冲掉；
+   同一道题两边都有时取最近一次作答（mergeEntry），收藏取最近切换的一边。 */
+function mergeImportState(st){
+  var added = 0, merged = 0;
+  Object.keys(st.q).forEach(function(id){
+    if (S.q[id]){ S.q[id] = mergeEntry(S.q[id], st.q[id]); merged++; }
+    else { S.q[id] = st.q[id]; added++; }
+  });
+  S.today = mergeToday(S.today, st.today || null);
+  if ((st.lastAt || 0) > (S.lastAt || 0) && st.last){ S.last = st.last; S.lastAt = st.lastAt; }
+  S.migratedOld = S.migratedOld || !!st.migratedOld;
+  return {added:added, merged:merged};
+}
+function importBackupText(text, mode, confirmed){
+  var st;
   try{
     var o = JSON.parse(text);
-    var st = o && o.state ? o.state : o;
+    st = o && o.state ? o.state : o;
     if (!st || st.v !== 2 || !st.q) throw new Error("bad");
-    S = normalizeState(st);
-    S.importAt = Date.now(); sessionBase = S.importAt;
+    st = normalizeState(st);
+  }catch(e){ toast("导入失败：这不是新版备份 JSON"); return; }
+  if (mode === "merge"){
+    var r = mergeImportState(st);
     practice = null;
     save(true); applySideUi(); go("home");
-    toast("备份导入成功");
-  }catch(e){ toast("导入失败：这不是新版备份 JSON"); }
+    toast("新增导入完成：新增 " + r.added + " 题，合并 " + r.merged + " 题");
+    return;
+  }
+  if (!confirmed){
+    var inCount = Object.keys(st.q).length;
+    var curCount = Object.keys(S.q).length;
+    showModal("覆盖导入确认",
+      "备份里有 " + inCount + " 道题的记录，覆盖后本机现有的 " + curCount +
+      " 道题记录（错题集、收藏、进度）会被整份替换，不能恢复。确定覆盖吗？",
+      "确定覆盖", function(){ importBackupText(text, "overwrite", true); });
+    return;
+  }
+  var ui = S.ui;
+  S = st; S.ui = ui;
+  S.importAt = Date.now(); sessionBase = S.importAt;
+  practice = null;
+  save(true); applySideUi(); go("home");
+  toast("覆盖导入成功");
+}
+function clearAllRecords(targetView){
+  showModal("清空全部记录", "答题记录、错题集、收藏都会被清空，不能恢复。确定吗？", "清空", function(){
+    var ui = S.ui;
+    S = blankState(); S.ui = ui; S.migratedOld = true;
+    S.resetAt = Date.now(); sessionBase = S.resetAt;
+    practice = null;
+    save(true); go(targetView || "home"); toast("已清空");
+  });
 }
 function importOldText(text){
   try{
@@ -2277,7 +2336,20 @@ function bindChrome(){
   $("showSideBtn").addEventListener("click", function(){
     S.ui.sideHidden = false; save(); applySideUi();
   });
-  $("downloadBtn").addEventListener("click", function(){ downloadSelf(); this.blur(); });
+  var ioMenu = $("ioMenu"), ioBtn = $("ioBtn");
+  function closeIoMenu(){ ioMenu.classList.remove("show"); ioBtn.setAttribute("aria-expanded", "false"); }
+  ioBtn.addEventListener("click", function(ev){
+    ev.stopPropagation();
+    var open = ioMenu.classList.toggle("show");
+    ioBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  ioMenu.addEventListener("click", function(ev){ ev.stopPropagation(); });
+  document.addEventListener("click", closeIoMenu);
+  document.addEventListener("keydown", function(ev){ if (ev.key === "Escape") closeIoMenu(); });
+  $("ioExport").addEventListener("click", function(){ closeIoMenu(); exportBackup(); });
+  $("ioImportMerge").addEventListener("click", function(){ closeIoMenu(); pickImportFile("merge"); });
+  $("ioImportOverwrite").addEventListener("click", function(){ closeIoMenu(); pickImportFile("overwrite"); });
+  $("ioClear").addEventListener("click", function(){ closeIoMenu(); clearAllRecords("home"); });
   $("themeBtn").addEventListener("click", function(){
     var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
     try{ localStorage.setItem(THEME_KEY, next); }catch(e){}
@@ -2305,7 +2377,7 @@ function bindChrome(){
       try{
         var o = JSON.parse(text);
         if (Array.isArray(o)) importOldText(text);
-        else importBackupText(text);
+        else importBackupText(text, pendingImportMode);
       }catch(e){ toast("导入失败：文件内容不是有效的 JSON"); }
     };
     reader.readAsText(f);
