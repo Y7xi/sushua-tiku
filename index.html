@@ -665,6 +665,7 @@ function mergeStates(mine, other){
     mine.last = other.last; mine.lastAt = other.lastAt;
   }
   mine.migratedOld = mine.migratedOld || other.migratedOld;
+  mine.streak4 = mine.streak4 || other.streak4;
   mine.resetAt = Math.max(mine.resetAt || 0, other.resetAt || 0);
   mine.importAt = Math.max(mine.importAt || 0, other.importAt || 0);
   return mine;
@@ -695,6 +696,18 @@ function load(){
     else lastKnownRaw = raw;
   }
   sessionBase = Math.max(S.resetAt || 0, S.importAt || 0);
+  /* 连对 4 次改 4 次（2026-12-29）：旧规则已攻克的题回到待练习，连对记 3，15 天后抽查第 4 次 */
+  if (!S.streak4){
+    S.streak4 = true;
+    var mig = 0;
+    Object.keys(S.q).forEach(function(id){
+      var t = S.q[id];
+      if (t && t.s === "right" && t.bad > 0){
+        t.s = "wrong"; t.streak = 3; t.due = todayStr(15); t.coreAt = Date.now(); mig++;
+      }
+    });
+    if (mig) save();
+  }
   return !!o || recoveredFromBackup;
 }
 function setLast(title, ids, idx, fresh, mode){
@@ -815,7 +828,7 @@ function topicOf(entry){
 
 /* ============ 旧版记录迁移 ============ */
 /* 旧版格式：[{id,setId,time,answers:{题号:答案},score,correct,total,wrongIds:[题号]}]
-   规则：每道题以最近一次「作答过它」的提交为准判对错；答错进错题集（连对 0/3，次日到期）；
+   规则：每道题以最近一次「作答过它」的提交为准判对错；答错进错题集（连对 0/4，次日到期）；
    做过/对/错次数按全部提交累计。旧键不删除。 */
 function migrateOldRecords(records, opts){
   opts = opts || {};
@@ -1267,7 +1280,7 @@ function renderPractice(){
     + '<div class="qmeta"><span class="qtype">' + TYPE_LABEL[q.type] + '</span>'
     + '<span>' + esc(e.set.name) + ' · 第' + q.n + '题</span>'
     + (q.page ? '<span>考纲书第8版 ' + esc(q.page) + '</span>' : '')
-    + (st && st.s === "wrong" ? '<span style="color:var(--red-ink);font-weight:700">错题 · 连对 ' + (st.streak||0) + '/3</span>' : '')
+    + (st && st.s === "wrong" ? '<span style="color:var(--red-ink);font-weight:700">错题 · 连对 ' + (st.streak||0) + '/4</span>' : '')
     + '<button class="starbtn' + (st && st.fav ? " on" : "") + '" id="starBtn" type="button" data-pact="star" title="'
     + (st && st.fav ? "取消收藏" : "收藏") + '" aria-label="' + (st && st.fav ? "取消收藏" : "收藏") + '">'
     + (st && st.fav ? "★" : "☆") + '</button></div>';
@@ -1345,10 +1358,10 @@ function renderPractice(){
       html += '<div class="sourcebox"><span class="lbl">考纲书第8版原文：</span>' + esc(q.source) + '</div>';
     var st2 = peek(id);
     if (st2 && st2.s === "wrong")
-      html += '<div class="streakline">错题攻克进度：连对 <b>' + (st2.streak||0) + '/3</b>'
-        + (st2.due ? ' · 下次复习 ' + esc(st2.due) : '') + '（连对 3 次自动移出错题集）</div>';
+      html += '<div class="streakline">错题攻克进度：连对 <b>' + (st2.streak||0) + '/4</b>'
+        + (st2.due ? ' · 下次复习 ' + esc(st2.due) : '') + (judged.early ? '（未到期，本次答对不计连对）' : '（连对 4 次自动移出错题集）') + '</div>';
     else if (judged.conquered)
-      html += '<div class="streakline"><b>连对 3 次，已攻克并移出错题集。</b></div>';
+      html += '<div class="streakline"><b>连对 4 次，已攻克并移出错题集。</b></div>';
     html += '</div>';
   }
   html += '</div>' + panelHtml() + '</div>';
@@ -1579,15 +1592,19 @@ function judgeCurrent(mine, gaveUp){
   var wasWrong = st.s === "wrong";
   st.att++; st.last = Date.now(); st.coreAt = st.last; st.hideAt = st.last; st.mine = mine;
   st.gaveUp = !!gaveUp; st.lastOk = ok; st.hide = false; st.draft = null;
-  var conquered = false;
+  var conquered = false, early = false;
   if (ok){
     st.ok++;
     if (wasWrong){
-      st.streak = (st.streak || 0) + 1;
-      if (st.streak >= 3){
-        st.s = "right"; st.streak = 0; st.due = null; conquered = true;
+      if (st.due && st.due > todayStr(0)){
+        early = true;   /* 没到期答对不涨连对，间隔才起作用 */
       } else {
-        st.due = todayStr(st.streak === 1 ? 3 : 7);   /* 间隔 1→3→7 天 */
+        st.streak = (st.streak || 0) + 1;
+        if (st.streak >= 4){
+          st.s = "right"; st.streak = 0; st.due = null; conquered = true;
+        } else {
+          st.due = todayStr(st.streak === 1 ? 3 : (st.streak === 2 ? 7 : 15));   /* 间隔 1→3→7→15 天 */
+        }
       }
     } else {
       st.s = "right"; st.streak = 0; st.due = null;
@@ -1596,7 +1613,7 @@ function judgeCurrent(mine, gaveUp){
     st.bad++;
     st.s = "wrong"; st.streak = 0; st.due = todayStr(1);
   }
-  practice.judged[id] = {mine:mine, ok:ok, gaveUp:!!gaveUp, conquered:conquered};
+  practice.judged[id] = {mine:mine, ok:ok, gaveUp:!!gaveUp, conquered:conquered, early:early};
   /* 今天队列里的题，无论从哪个入口练的，今天的结果都定格进今日练习，不重复练 */
   var todayJustFinished = false;
   if (S.today && S.today.date === todayStr(0) && S.today.ids.indexOf(id) >= 0
@@ -1635,7 +1652,7 @@ function wrongItemHtml(id){
     + (topic ? '<span>考点：' + esc(topic) + '</span>' : '')
     + '<span>做过 ' + (st.att||0) + ' 次 · 对 ' + (st.ok||0) + '</span>'
     + '<span class="bad">错过 ' + (st.bad||0) + ' 次</span>'
-    + (st.s === "wrong" ? '<span class="streak">连对 ' + (st.streak||0) + '/3</span>' : '')
+    + (st.s === "wrong" ? '<span class="streak">连对 ' + (st.streak||0) + '/4</span>' : '')
     + (st.s === "wrong" && !(st.att > 0) ? '<span>手动加入错题集</span>' : '')
     + (dueTxt ? '<span class="due">' + esc(dueTxt) + '</span>' : '')
     + '</div><div class="ops">'
@@ -1681,7 +1698,7 @@ function allWrongCardHtml(id){
   var html = '<div class="aw-card" data-id="' + esc(id) + '">'
     + '<div class="aw-meta"><span>' + esc(e.set.name) + ' · 第' + q.n + '题 · ' + TYPE_LABEL[q.type] + '</span>'
     + (inWrong
-        ? '<span class="aw-tag todo">待练习 · 连对 ' + (st.streak || 0) + '/3</span>'
+        ? '<span class="aw-tag todo">待练习 · 连对 ' + (st.streak || 0) + '/4</span>'
         : '<span class="aw-tag done">已攻克</span>')
     + '<span>错过 ' + (st.bad || 0) + ' 次 · 做过 ' + (st.att || 0) + ' 次 · 对 ' + (st.ok || 0) + ' 次</span>'
     + (inWrong ? '<span>' + (isDue(id) ? '今日待复习' : '下次复习 ' + esc(st.due || '')) + '</span>' : '')
@@ -1742,12 +1759,12 @@ function renderWrong(){
   var allDone = allIds.length - allTodo;
   var html = '<h1 class="page">错题集</h1>';
   if (wrongTab === "all"){
-    html += '<p class="page-sub">曾经错过的题都在这里，包括连对 3 次已攻克移出的，共 <b>'
+    html += '<p class="page-sub">曾经错过的题都在这里，包括连对 4 次已攻克移出的，共 <b>'
       + allIds.length + '</b> 道（待练习 ' + allTodo + ' · 已攻克 ' + allDone
       + '）。按章节分类，答案和解析直接展开，往下滑看。</p>';
   } else {
-    html += '<p class="page-sub">答错或点「不会」的题会自动进来，按章节整理。连对 3 次自动攻克移出，也可以手动移除；'
-      + '复习间隔 1 → 3 → 7 天，今日到期 <b>' + st.due + '</b> 道'
+    html += '<p class="page-sub">答错或点「不会」的题会自动进来，按章节整理。连对 4 次自动攻克移出，也可以手动移除；'
+      + '复习间隔 1 → 3 → 7 → 15 天，今日到期 <b>' + st.due + '</b> 道'
       + (tq.exists ? '，今日练习已练 <b>' + tq.done + '/' + tq.total + '</b>' : '')
       + '。今日练习每天打乱生成一次，当天进度保留。</p>';
   }
@@ -2012,7 +2029,7 @@ var BANK_STATUS = [
   {k:"fav", label:"收藏"},
   {k:"conquered", label:"已攻克"}
 ];
-/* 已攻克：曾经错过、现在已答对并移出错题集（连对 3 次攻克或手动移除） */
+/* 已攻克：曾经错过、现在已答对并移出错题集（连对 4 次攻克或手动移除） */
 function isConquered(id){
   var t = peek(id);
   return !!(t && t.s === "right" && t.bad > 0);
@@ -2044,7 +2061,7 @@ function bankItemHtml(id){
   } else {
     meta += '<span>做过 ' + (t.att||0) + ' 次 · 对 ' + (t.ok||0) + '</span>'
       + '<span' + (t.bad > 0 ? ' class="bad"' : '') + '>错过 ' + (t.bad||0) + ' 次</span>'
-      + (t.s === "wrong" ? '<span class="streak">连对 ' + (t.streak||0) + '/3</span>' : '')
+      + (t.s === "wrong" ? '<span class="streak">连对 ' + (t.streak||0) + '/4</span>' : '')
       + (t.s === "wrong" && !(t.att > 0) ? '<span>手动加入错题集</span>' : '')
       + (isConquered(id) ? '<span class="done-tag">已攻克</span>' : '')
       + (isDue(id) ? '<span class="due">今日待复习</span>' : '');
