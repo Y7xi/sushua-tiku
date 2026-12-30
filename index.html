@@ -144,7 +144,7 @@
   .wrong-item .meta .streak{color:var(--green);font-weight:700;}
   .wrong-item .meta .due{color:var(--soft);}
   .wrong-item .ops{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
-  /* 错题集双标签：待练习 / 全部错题 */
+  /* 错题集三标签：待练习 / 已攻克 / 全部错题 */
   .tabs{display:flex;gap:8px;margin:0 0 22px;flex-wrap:wrap;}
   .tab{border:1px solid var(--line2);background:var(--panel);color:var(--soft);border-radius:999px;
     padding:9px 20px;font-size:15.5px;font-weight:700;min-height:42px;}
@@ -251,10 +251,16 @@
   .cell .wrongmark{position:absolute;top:-7px;left:-3px;width:15px;height:15px;border-radius:50%;
     background:#c92a20;color:#fff;font-size:9.5px;font-weight:800;line-height:1;
     display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--panel);}
+  .cell .conqueredmark{position:absolute;top:-7px;left:-3px;width:15px;height:15px;border-radius:50%;
+    background:var(--green);color:#fff;font-size:9.5px;font-weight:800;line-height:1;
+    display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--panel);}
   .legend{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--faint);font-size:12.5px;margin:12px 0;}
   .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px;}
   .legend .legend-wrong{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;
     border-radius:50%;background:#c92a20;color:#fff;font-size:9px;font-weight:800;line-height:1;
+    vertical-align:-2px;margin-right:5px;}
+  .legend .legend-conquered{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;
+    border-radius:50%;background:var(--green);color:#fff;font-size:9px;font-weight:800;line-height:1;
     vertical-align:-2px;margin-right:5px;}
   .panel .pbtns{display:flex;gap:8px;}
   .panel .pbtns button{flex:1;}
@@ -812,8 +818,20 @@ function mergeEntry(a, b){
   var core = (cb > ca || (cb === ca && (b.att || 0) > (a.att || 0))) ? b : a;
   var out = {}, k;
   for (k in core) out[k] = core[k];
+  /* 首次作答标记取更早记录的一方，绝不被后来作答覆盖；旧记录无 firstOk 时按
+     att/bad 推导（bad==0 首次对、bad>0 首次错），以 firstAt（无则 last）比先后。 */
+  var fa = firstInfoOf(a), fb = firstInfoOf(b), fp = null;
+  if (fa && fb) fp = (fb.at < fa.at) ? fb : fa;
+  else fp = fa || fb;
+  if (fp){ out.firstOk = fp.ok; if (fp.firstAt) out.firstAt = fp.firstAt; else delete out.firstAt; }
+  else { delete out.firstOk; delete out.firstAt; }
   var fa = a.favAt || 0, fb = b.favAt || 0;
   if (fb > fa){ out.fav = b.fav; out.favAt = fb; } else { out.fav = a.fav; out.favAt = fa; }
+  /* 手动移除痕迹 traceOff 取较新一方；若有更新的答错（lastBadAt）则痕迹恢复 */
+  var toff = Math.max(a.traceOff || 0, b.traceOff || 0);
+  var lbad = Math.max(a.lastBadAt || 0, b.lastBadAt || 0);
+  if (toff && toff >= lbad) out.traceOff = toff; else delete out.traceOff;
+  if (lbad) out.lastBadAt = lbad; else delete out.lastBadAt;
   var ha = a.hideAt || 0, hb = b.hideAt || 0;
   if (hb > ha){ out.hide = b.hide; out.draft = b.draft; out.hideAt = hb; }
   else { out.hide = a.hide; out.draft = a.draft; out.hideAt = ha; }
@@ -887,7 +905,7 @@ function load(){
     var mig = 0;
     Object.keys(S.q).forEach(function(id){
       var t = S.q[id];
-      if (t && t.s === "right" && t.bad > 0){
+      if (t && !t.traceOff && t.s === "right" && t.bad > 0){
         t.s = "wrong"; t.streak = 3; t.due = todayStr(15); t.coreAt = Date.now(); mig++;
       }
     });
@@ -901,7 +919,7 @@ function setLast(title, ids, idx, fresh, mode, meta){
 }
 function qst(id){
   if (!S.q[id]) S.q[id] = {s:null, att:0, ok:0, bad:0, streak:0, due:null, fav:false, last:0, mine:null,
-    gaveUp:false, lastOk:null, hide:false, draft:null, favAt:0, hideAt:0, coreAt:0};
+    gaveUp:false, lastOk:null, hide:false, draft:null, favAt:0, hideAt:0, coreAt:0, firstOk:null, firstAt:0};
   /* mine/gaveUp/lastOk = 最近一次作答（持久化，刷新后回顾用）；hide = 已点「重练」清掉当前显示、待重做；
      draft = 多选未确认勾选 / 填空未提交输入。hide/draft 不影响错题集、收藏与累计次数。
      favAt/hideAt/coreAt = 各类字段的最近修改时间，多标签页逐题合并时用。 */
@@ -910,6 +928,41 @@ function qst(id){
 function peek(id){ return S.q[id] || null; }
 function isWrong(id){ var t = peek(id); return !!(t && t.s === "wrong"); }
 function isDue(id){ var t = peek(id); return !!(t && t.s === "wrong" && t.due && t.due <= todayStr(0)); }
+/* 首次作答对错：新记录判分时写 firstOk/firstAt，之后永不变；旧记录推导——
+   做过且从没错过（bad==0）首次对，错过（bad>0）首次错。没做过（att==0，
+   含手动加入错题集）返回 null，不计入已做与正确率。点「不会」算错（bad++）。 */
+function firstOkOf(t){
+  if (!t || !(t.att > 0)) return null;
+  if (t.firstOk === true || t.firstOk === false) return t.firstOk;
+  return !(t.bad > 0);
+}
+function firstInfoOf(t){
+  var ok = firstOkOf(t);
+  if (ok === null) return null;
+  return {ok:ok, firstAt:t.firstAt || 0,
+          at:t.firstAt || t.last || t.coreAt || Number.MAX_SAFE_INTEGER};
+}
+/* 已攻克：曾经错过（bad>0）、现在已移出错题集（连对 4 次攻克或手动移除） */
+function isConquered(id){
+  var t = peek(id);
+  return !!(t && !t.traceOff && t.s === "right" && t.bad > 0);
+}
+/* 错过痕迹（历史，不随攻克消失）：wrong=错过未攻克（含手动加入），conquered=已攻克 */
+function traceKind(t){
+  if (!t || t.traceOff) return null;   /* 手动移除后痕迹清掉，再答错恢复 */
+  if (t.bad > 0 && t.s === "right") return "conquered";
+  if (t.s === "wrong") return "wrong";
+  return null;
+}
+function traceMetaHtml(t){
+  var kind = traceKind(t);
+  if (kind === "conquered")
+    return '<span style="color:var(--green);font-weight:700">已攻克 · 曾错过 ' + (t.bad || 0) + ' 次</span>';
+  if (kind === "wrong")
+    return '<span style="color:var(--red-ink);font-weight:700">错题 · 连对 ' + (t.streak || 0) + '/4'
+      + (t.bad > 0 ? ' · 错过 ' + t.bad + ' 次' : ' · 手动加入') + '</span>';
+  return '';
+}
 
 /* 目录收缩状态：存在 S.ui.collapsed 里（键如 "side:round1" / "home:round1" / "wrong:题集id"），
    默认展开，点父目录行收缩/展开，刷新保持。 */
@@ -1087,7 +1140,8 @@ function migrateOldRecords(records, opts){
         ok = rec.wrongIds.indexOf(q.n) < 0;   /* 无 answers 的老记录：用 wrongIds 推断 */
         a = null;
       } else return;                            /* 这次没答这道题，不覆盖之前状态 */
-      var t = tally[q._id] || (tally[q._id] = {att:0, ok:0, bad:0, latestOk:false, latestTime:0, mine:null});
+      var t = tally[q._id] || (tally[q._id] = {att:0, ok:0, bad:0, latestOk:false, latestTime:0, mine:null, firstOk:null, firstTime:0});
+      if (t.att === 0){ t.firstOk = !!ok; t.firstTime = rec.time || 0; }   /* recs 已按时间升序，第一条即首次 */
       t.att++; if (ok) t.ok++; else t.bad++;
       t.latestOk = ok; t.latestTime = rec.time || 0; t.mine = a;
     });
@@ -1098,6 +1152,9 @@ function migrateOldRecords(records, opts){
     /* 已有更新的新版进度时不回滚 */
     if (cur && cur.last && cur.last > t.latestTime && !opts.force) return;
     var st = qst(id);
+    if (!(st.att > 0) && st.firstOk !== true && st.firstOk !== false && t.firstOk !== null){
+      st.firstOk = t.firstOk; st.firstAt = t.firstTime || 0;
+    }
     st.att = Math.max(st.att, t.att);
     st.ok = Math.max(st.ok, t.ok);
     st.bad = Math.max(st.bad, t.bad);
@@ -1133,24 +1190,33 @@ function autoMigrate(){
 }
 
 /* ============ 统计 ============ */
-function rateText(att, ok){ return att ? Math.round(ok / att * 100) + "%" : "—"; }
+/* 正确率统一按首次作答算：首次答对题数 / 已做题数（att>0）。攻克、重练、
+   错题复习都不改变；右上角、首页、左栏小节/章/册全部同一口径。 */
+function rateText(done, firstOk){ return done ? Math.round(firstOk / done * 100) + "%" : "—"; }
 function stats(){
-  var done = 0, right = 0, wrong = 0, due = 0, fav = 0;
-  var perSet = SETS.map(function(){ return {done:0, wrong:0, att:0, ok:0}; });
+  var done = 0, firstRight = 0, wrong = 0, due = 0, fav = 0, conquered = 0, everWrong = 0;
+  var perSet = SETS.map(function(){ return {done:0, wrong:0, firstOk:0, conquered:0, everWrong:0}; });
   Object.keys(S.q).forEach(function(id){
     var t = S.q[id], e = QMAP[id];
     if (!e) return;
+    var p = perSet[e.setIdx];
     if (t.fav) fav++;
-    perSet[e.setIdx].att += t.att || 0;
-    perSet[e.setIdx].ok += t.ok || 0;
-    if (t.s === "right"){ done++; right++; perSet[e.setIdx].done++; }
-    else if (t.s === "wrong"){
-      done++; wrong++; perSet[e.setIdx].done++; perSet[e.setIdx].wrong++;
+    if (t.att > 0){
+      done++; p.done++;
+      if (firstOkOf(t)){ firstRight++; p.firstOk++; }
+    }
+    if (t.s === "wrong"){
+      wrong++; p.wrong++;
       if (t.due && t.due <= todayStr(0)) due++;
     }
+    if (t.bad > 0 && !t.traceOff){
+      everWrong++; p.everWrong++;
+      if (t.s === "right"){ conquered++; p.conquered++; }
+    }
   });
-  return {done:done, right:right, wrong:wrong, due:due, fav:fav, perSet:perSet,
-          rate: done ? Math.round(right / done * 100) : 0};
+  return {done:done, firstRight:firstRight, wrong:wrong, due:due, fav:fav,
+          conquered:conquered, everWrong:everWrong, perSet:perSet,
+          rate: done ? Math.round(firstRight / done * 100) : 0};
 }
 function idsWhere(fn){
   var out = [];
@@ -1180,7 +1246,7 @@ function refreshChrome(){
   var st = stats();
   $("wrongBadge").textContent = st.wrong;
   $("favBadge").textContent = st.fav;
-  $("topStat").innerHTML = "已做 <b>" + st.done + "/" + TOTAL + "</b> 题 · 正确率 <b>" + st.rate + "%</b>";
+  $("topStat").innerHTML = "已做 <b>" + st.done + "/" + TOTAL + "</b> 题 · 首次正确率 <b>" + st.rate + "%</b>";
   syncNavAuto("side");
   var curIdx = currentSetIdx();
   function sideLeaf(en){
@@ -1188,18 +1254,18 @@ function refreshChrome(){
     var cl = setChapterLeaf(en.set);
     var label = cl.chapter ? cl.leaf : setDirName(en.idx, en.set);
     return '<button class="chap-row' + (en.idx === curIdx ? ' on' : '') + '" type="button" data-set="' + en.idx
-      + '" title="已做 ' + p.done + '/' + en.set.questions.length + ' · 正确率 ' + rateText(p.att, p.ok) + '">'
+      + '" title="已做 ' + p.done + '/' + en.set.questions.length + ' · 首次正确率 ' + rateText(p.done, p.firstOk) + '">'
       + '<span class="nm">' + esc(label) + '</span>'
       + (p.wrong ? '<span class="wr">错' + p.wrong + '</span>' : '')
       + '<span class="cnt">' + p.done + '/' + en.set.questions.length
-      + (p.att ? ' · ' + rateText(p.att, p.ok) : '') + '</span></button>';
+      + (p.done ? ' · ' + rateText(p.done, p.firstOk) : '') + '</span></button>';
   }
   function agg(sets){
-    var a = {done:0, total:0, wrong:0, att:0, ok:0};
+    var a = {done:0, total:0, wrong:0, firstOk:0};
     sets.forEach(function(en){
       var p = st.perSet[en.idx];
       a.done += p.done; a.wrong += p.wrong; a.total += en.set.questions.length;
-      a.att += p.att; a.ok += p.ok;
+      a.firstOk += p.firstOk;
     });
     return a;
   }
@@ -1209,11 +1275,11 @@ function refreshChrome(){
     var open = navOpen.side.round === round.id;
     html += '<div class="collapsible' + (open ? '' : ' collapsed') + '" data-collapse-wrap data-nav-level="round">'
       + '<button class="chap-parent" type="button" data-nav="round:' + round.id + '" aria-expanded="' + open
-      + '" title="已做 ' + a.done + '/' + a.total + ' · 正确率 ' + rateText(a.att, a.ok) + '">'
+      + '" title="已做 ' + a.done + '/' + a.total + ' · 首次正确率 ' + rateText(a.done, a.firstOk) + '">'
       + '<span class="arrow">▾</span><span class="nm">' + esc(round.name) + '</span>'
       + (a.wrong ? '<span class="wr">错' + a.wrong + '</span>' : '')
       + '<span class="cnt">' + a.done + '/' + a.total
-      + (a.att ? ' · ' + rateText(a.att, a.ok) : '') + '</span></button>'
+      + (a.done ? ' · ' + rateText(a.done, a.firstOk) : '') + '</span></button>'
       + '<div class="collapse-body chap-children">';
     var chapters = chaptersOf(round);
     if (chapters.length){
@@ -1227,11 +1293,11 @@ function refreshChrome(){
           + '<button class="chap-arrow" type="button" data-nav="chap:' + esc(chapKey) + '" aria-expanded="' + cOpen
           + '" title="展开/收起小节" aria-label="展开/收起' + esc(ch.name) + '"><span class="arrow">▾</span></button>'
           + '<button class="chap-chapter' + (chapOn ? ' on' : '') + '" type="button" data-chapter="' + esc(chapKey)
-          + '" title="做本章全部 ' + ca.total + ' 题 · 已做 ' + ca.done + '/' + ca.total + ' · 正确率 ' + rateText(ca.att, ca.ok) + '">'
+          + '" title="做本章全部 ' + ca.total + ' 题 · 已做 ' + ca.done + '/' + ca.total + ' · 首次正确率 ' + rateText(ca.done, ca.firstOk) + '">'
           + '<span class="nm">' + esc(ch.name) + '</span>'
           + (ca.wrong ? '<span class="wr">错' + ca.wrong + '</span>' : '')
           + '<span class="cnt">' + ca.done + '/' + ca.total
-          + (ca.att ? ' · ' + rateText(ca.att, ca.ok) : '') + '</span></button></div>'
+          + (ca.done ? ' · ' + rateText(ca.done, ca.firstOk) : '') + '</span></button></div>'
           + '<div class="collapse-body chap-children">';
         ch.sets.forEach(function(en){ html += sideLeaf(en); });
         html += '</div></div>';
@@ -1284,8 +1350,9 @@ function renderHome(){
   var tq = todayInfo(st);
   var lastLabel = S.last && S.last.title ? "继续上次：" + S.last.title : "继续上次：全部题目";
   var html = '<h1 class="page">练习题库</h1>'
-    + '<p class="page-sub">共 <b>' + TOTAL + '</b> 题 · 已做 <b>' + st.done + '</b> 题 · 正确率 <b>' + st.rate + '%</b>'
+    + '<p class="page-sub">共 <b>' + TOTAL + '</b> 题 · 已做 <b>' + st.done + '</b> 题 · 首次正确率 <b>' + st.rate + '%</b>'
     + ' · 错题 <span class="r">' + st.wrong + '</span> 道'
+    + (st.conquered ? ' · 已攻克 <b>' + st.conquered + '</b> 道' : '')
     + (tq.exists
         ? ' · 今日练习已练 <b>' + tq.done + '/' + tq.total + '</b>'
         : ' · 今日待复习 <b>' + st.due + '</b> 道')
@@ -1309,22 +1376,22 @@ function renderHome(){
       + '<span class="d" style="display:block">' + esc(setSubtitle(set)) + '</span>'
       + '<span class="bar" style="display:block"><i style="width:' + Math.round(p.done/total*100) + '%"></i></span></span>'
       + '<span class="stat">已做 <b>' + p.done + '/' + total + '</b>'
-      + '<span class="rate">正确率 ' + rateText(p.att, p.ok) + '</span>'
+      + '<span class="rate">首次正确率 ' + rateText(p.done, p.firstOk) + '</span>'
       + (p.wrong ? '<span class="wr">错题 ' + p.wrong + '</span>' : '')
       + '</span><span class="chev">›</span></button>';
   }
   function homeAgg(sets){
-    var a = {done:0, total:0, wrong:0, att:0, ok:0};
+    var a = {done:0, total:0, wrong:0, firstOk:0};
     sets.forEach(function(en){
       var p = st.perSet[en.idx];
       a.done += p.done; a.wrong += p.wrong; a.total += en.set.questions.length;
-      a.att += p.att; a.ok += p.ok;
+      a.firstOk += p.firstOk;
     });
     return a;
   }
   function statHtml(a){
     return '已做 <b>' + a.done + '/' + a.total + '</b>'
-      + ' · <span class="rate">正确率 ' + rateText(a.att, a.ok) + '</span>'
+      + ' · <span class="rate">首次正确率 ' + rateText(a.done, a.firstOk) + '</span>'
       + (a.wrong ? ' · <span class="wr">错题 ' + a.wrong + '</span>' : '');
   }
   roundsOf().forEach(function(round){
@@ -1622,7 +1689,7 @@ function renderPractice(){
     + '<div class="qmeta"><span class="qtype">' + esc(q.kind || TYPE_LABEL[q.type]) + '</span>'
     + '<span>' + esc(e.set.name) + ' · 第' + q.n + '题</span>'
     + (q.page ? '<span>考纲书第8版 ' + esc(q.page) + '</span>' : '')
-    + (st && st.s === "wrong" ? '<span style="color:var(--red-ink);font-weight:700">错题 · 连对 ' + (st.streak||0) + '/4</span>' : '')
+    + traceMetaHtml(st)
     + '<button class="starbtn' + (st && st.fav ? " on" : "") + '" id="starBtn" type="button" data-pact="star" title="'
     + (st && st.fav ? "取消收藏" : "收藏") + '" aria-label="' + (st && st.fav ? "取消收藏" : "收藏") + '">'
     + (st && st.fav ? "★" : "☆") + '</button></div>';
@@ -1695,10 +1762,11 @@ function renderPractice(){
     html += '<button class="pill" id="retryBtn" type="button" data-pact="retry">再练一次</button>';
   }
   var isFav = !!(st && st.fav), inWrong = !!(st && st.s === "wrong");
+  var conqueredTrace = traceKind(st) === "conquered";
   html += '<button class="pill' + (isFav ? " fav-on" : "") + '" id="favBtn" type="button" data-pact="fav" aria-pressed="' + isFav
     + '" title="' + (isFav ? "取消收藏" : "收藏这道题") + '">' + (isFav ? "★ 已收藏" : "☆ 收藏") + '</button>'
     + '<button class="pill' + (inWrong ? " wrong-on" : "") + '" id="wrongBtn" type="button" data-pact="wrong" aria-pressed="' + inWrong + '">'
-    + (inWrong ? "移除错题集" : "加入错题集") + '</button>'
+    + (inWrong ? "移除错题集" : conqueredTrace ? "移除痕迹" : "加入错题集") + '</button>'
     + '<span class="spacer"></span>'
     + '<button class="pill" id="prevBtn" type="button" data-pact="prev"' + (practice.idx === 0 ? " disabled" : "") + '>上一题</button>'
     + '<button class="pill primary" id="nextBtn" type="button" data-pact="next">'
@@ -1741,8 +1809,8 @@ function syncPanelScroll(){
     cells.scrollTop = relBottom - cells.clientHeight + 8;
 }
 function panelHtml(){
-  /* 题号颜色按本组当前显示状态：已答（回顾中）绿/红，重练清掉后回白色未答，重新答了再变色。
-     全局已做数仍按历史状态算（见 stats），重练不清累计。 */
+  /* 题号底色：错过的题背景一直红色，不因攻克或本组答对变绿；从没错过且答对才绿，
+     未答白，本组刚答错红。左上小标：红「错」=错过未攻克，「✔」=已攻克，痕迹不消失。 */
   var done = 0, wrong = 0, un = 0;
   practice.ids.forEach(function(id){
     var j = practice.judged[id];
@@ -1756,14 +1824,18 @@ function panelHtml(){
       cells += '<div class="cell-seg">' + esc(setChapterLeaf(QMAP[id].set).leaf) + '</div>';
     }
     var t = peek(id), j = practice.judged[id], cls = "cell";
-    if (j) cls += j.ok ? " right" : " wrong";
+    var trace = traceKind(t);
+    if (trace) cls += " wrong";                    /* 错过恒红，攻克/本组答对不变绿 */
+    else if (j) cls += j.ok ? " right" : " wrong"; /* 从没错过且答对才绿 */
     if (i === practice.idx) cls += " cur";
     var e = QMAP[id];
     cells += '<button class="' + cls + '" type="button" data-pact="cell" data-idx="' + i + '" title="'
       + esc(e.set.name + " 第" + e.q.n + "题"
         + (t && t.fav ? " · 已收藏" : "")
-        + (t && t.s === "wrong" ? " · 在错题集" : "")) + '">'
-      + (t && t.s === "wrong" ? '<span class="wrongmark">错</span>' : '')
+        + (trace === "wrong" ? " · 错题未攻克（连对 " + (t.streak || 0) + "/4，错过 " + (t.bad || 0) + " 次）"
+           : trace === "conquered" ? " · 已攻克（曾错过 " + (t.bad || 0) + " 次）" : "")) + '">'
+      + (trace === "wrong" ? '<span class="wrongmark">错</span>'
+         : trace === "conquered" ? '<span class="conqueredmark">✔</span>' : '')
       + (i+1)
       + (t && t.fav ? '<span class="star">★</span>' : '') + '</button>';
   });
@@ -1776,11 +1848,12 @@ function panelHtml(){
     + '<div class="cells" id="cells">' + cells + '</div>'
     + '<div class="legend">'
     + '<span><i style="background:var(--bg);border:1px solid var(--line2)"></i>未答</span>'
-    + '<span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>答对</span>'
-    + '<span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>答错</span>'
+    + '<span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>答对（从没错过）</span>'
     + '<span><i style="border:2px solid var(--cur-line)"></i>当前题</span>'
     + '<span style="color:var(--star)">★</span><span style="margin-left:-8px">收藏</span>'
-    + '<span><span class="legend-wrong">错</span>错题集</span></div>'
+    + '<span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>错过（一直红）</span>'
+    + '<span><span class="legend-wrong">错</span>未攻克</span>'
+    + '<span><span class="legend-conquered">✔</span>已攻克</span></div>'
     + '<div class="pbtns"><button class="pill small" id="nextUnBtn" type="button" data-pact="nextun">'
     + (practice.mode === "today" ? '下一道未练' : '下一道未答') + '</button>'
     + '<button class="pill small" id="nextWrongBtn" type="button" data-pact="nextwrong">下一道错题</button></div></aside>';
@@ -1792,13 +1865,16 @@ function toggleFav(id){
 }
 function toggleWrong(id){
   var st = qst(id);
-  if (st.s === "wrong"){
-    /* 手动加入但从没答过的题移出后回到未答状态，不冒充答对 */
+  if (st.s === "wrong" || traceKind(st) === "conquered"){
+    /* 手动移除：退出待练习并清掉错过痕迹（红格/错✔标/全部错题都不再显示），
+       手动加入但从没答过的题移出后回到未答状态，不冒充答对；首次正确率不变 */
     st.s = st.att > 0 ? "right" : null; st.streak = 0; st.due = null; st.coreAt = Date.now();
+    st.traceOff = Date.now();
     save(); renderPractice(); refreshChrome();
-    toast("已移出错题集");
+    toast("已移出错题集，痕迹已清除");
   } else {
     st.s = "wrong"; st.streak = 0; st.due = todayStr(1); st.last = Date.now(); st.coreAt = st.last;
+    delete st.traceOff;
     save(); renderPractice(); refreshChrome();
     toast("已加入错题集，明天到期复习");
   }
@@ -1964,6 +2040,9 @@ function judgeCurrent(mine, gaveUp){
   var ok = !gaveUp && gradeAnswer(q, mine);
   var st = qst(id);
   var wasWrong = st.s === "wrong";
+  if (!(st.att > 0) && st.firstOk !== true && st.firstOk !== false){
+    st.firstOk = ok; st.firstAt = Date.now();   /* 首次作答定格，之后永不变 */
+  }
   st.att++; st.last = Date.now(); st.coreAt = st.last; st.hideAt = st.last; st.mine = mine;
   st.gaveUp = !!gaveUp; st.lastOk = ok; st.hide = false; st.draft = null;
   var conquered = false, early = false;
@@ -1984,7 +2063,7 @@ function judgeCurrent(mine, gaveUp){
       st.s = "right"; st.streak = 0; st.due = null;
     }
   } else {
-    st.bad++;
+    st.bad++; st.lastBadAt = Date.now(); delete st.traceOff;   /* 再答错痕迹恢复 */
     st.s = "wrong"; st.streak = 0; st.due = todayStr(1);
   }
   practice.judged[id] = {mine:mine, ok:ok, gaveUp:!!gaveUp, conquered:conquered, early:early};
@@ -2025,14 +2104,15 @@ function wrongItemHtml(id){
     + '<div class="meta"><span>' + esc(e.set.name) + ' · 第' + q.n + '题 · ' + TYPE_LABEL[q.type] + '</span>'
     + (topic ? '<span>考点：' + esc(topic) + '</span>' : '')
     + '<span>做过 ' + (st.att||0) + ' 次 · 对 ' + (st.ok||0) + '</span>'
-    + '<span class="bad">错过 ' + (st.bad||0) + ' 次</span>'
+    + (st.traceOff ? '' : '<span class="bad">错过 ' + (st.bad||0) + ' 次</span>')
     + (st.s === "wrong" ? '<span class="streak">连对 ' + (st.streak||0) + '/4</span>' : '')
+    + (isConquered(id) ? '<span class="streak">已攻克</span>' : '')
     + (st.s === "wrong" && !(st.att > 0) ? '<span>手动加入错题集</span>' : '')
     + (dueTxt ? '<span class="due">' + esc(dueTxt) + '</span>' : '')
     + '</div><div class="ops">'
     + '<button class="pill small" data-act="practice" type="button">练习</button>'
     + '<button class="pill small" data-act="fav" type="button">' + (st.fav ? "取消收藏" : "收藏") + '</button>'
-    + (st.s === "wrong" ? '<button class="pill small" data-act="remove" type="button">移除</button>' : '')
+    + ((st.s === "wrong" || isConquered(id)) ? '<button class="pill small" data-act="remove" type="button">移除</button>' : '')
     + '</div></div>';
 }
 function bindWrongItems(root, queueIds){
@@ -2051,8 +2131,9 @@ function bindWrongItems(root, queueIds){
             var st = qst(id); st.fav = !st.fav; st.favAt = Date.now(); save(); go(view);
           } else if (act === "remove"){
             var st2 = qst(id);
-            st2.s = st2.att > 0 ? "right" : null; st2.streak = 0; st2.due = null; st2.coreAt = Date.now(); save();
-            toast("已移出错题集"); go(view);
+            st2.s = st2.att > 0 ? "right" : null; st2.streak = 0; st2.due = null; st2.coreAt = Date.now();
+            st2.traceOff = Date.now(); save();
+            toast("已移出错题集，痕迹已清除"); go(view);
           }
         });
       }
@@ -2061,8 +2142,8 @@ function bindWrongItems(root, queueIds){
 }
 /* 全部错题：曾经真答错过（bad>0，含点「不会」）的题都在，包括已攻克移出的；
    手动加入错题集但从没答错过的不算。之后新答错的自动进来。 */
-function isEverWrong(id){ var t = peek(id); return !!(t && t.bad > 0); }
-var wrongTab = null;          /* "todo" 待练习 / "all" 全部错题，记在 S.ui.wrongTab */
+function isEverWrong(id){ var t = peek(id); return !!(t && t.bad > 0 && !t.traceOff); }
+var wrongTab = null;          /* "todo" 待练习 / "done" 已攻克 / "all" 全部错题，记在 S.ui.wrongTab */
 var allWrongFilter = "all";   /* all / todo / done */
 function allWrongCardHtml(id){
   var e = QMAP[id], q = e.q, st = peek(id) || {};
@@ -2122,7 +2203,7 @@ function allWrongCardHtml(id){
     + '<div class="ops">'
     + '<button class="pill small" data-aw-act="practice" type="button">练习</button>'
     + '<button class="pill small" data-aw-act="fav" type="button">' + (st.fav ? "取消收藏" : "收藏") + '</button>'
-    + (inWrong ? '<button class="pill small" data-aw-act="remove" type="button">移除</button>' : '')
+    + '<button class="pill small" data-aw-act="remove" type="button">移除</button>'
     + '</div></div>';
   return html;
 }
@@ -2132,13 +2213,18 @@ function renderWrong(){
   var wrongIds = idsWhere(function(id){ return isWrong(id); });
   var allIds = idsWhere(function(id){ return isEverWrong(id); });
   if (wrongTab === null) wrongTab = (S.ui && S.ui.wrongTab) || "todo";
-  var allTodo = allIds.filter(function(id){ return isWrong(id); }).length;
-  var allDone = allIds.length - allTodo;
+  if (wrongTab !== "todo" && wrongTab !== "done" && wrongTab !== "all") wrongTab = "todo";
+  var doneIds = allIds.filter(function(id){ return !isWrong(id); });   /* 已攻克：错过且已移出 */
+  var allTodo = allIds.length - doneIds.length;
+  var allDone = doneIds.length;
   var html = '<h1 class="page">错题集</h1>';
   if (wrongTab === "all"){
     html += '<p class="page-sub">曾经错过的题都在这里，包括连对 4 次已攻克移出的，共 <b>'
       + allIds.length + '</b> 道（待练习 ' + allTodo + ' · 已攻克 ' + allDone
-      + '）。按章节分类，答案和解析直接展开，往下滑看。</p>';
+      + '）。每道标明连对进度或已攻克，按章节分类，答案和解析直接展开，往下滑看。</p>';
+  } else if (wrongTab === "done"){
+    html += '<p class="page-sub">曾经错过、已经连对 4 次攻克移出的题，共 <b>' + allDone
+      + '</b> 道。痕迹保留回看，答案和解析直接展开；也可以整组重练巩固，重练答错会重新进待练习。</p>';
   } else {
     html += '<p class="page-sub">答错或点「不会」的题会自动进来，按章节整理。连对 4 次自动攻克移出，也可以手动移除；'
       + '复习间隔 1 → 3 → 7 → 15 天，今日到期 <b>' + st.due + '</b> 道'
@@ -2147,27 +2233,40 @@ function renderWrong(){
   }
   html += '<div class="tabs">'
     + '<button class="tab' + (wrongTab === "todo" ? " on" : "") + '" type="button" data-wtab="todo">待练习（' + wrongIds.length + '）</button>'
+    + '<button class="tab' + (wrongTab === "done" ? " on" : "") + '" type="button" data-wtab="done">已攻克（' + allDone + '）</button>'
     + '<button class="tab' + (wrongTab === "all" ? " on" : "") + '" type="button" data-wtab="all">全部错题（' + allIds.length + '）</button>'
     + '</div>';
 
-  if (wrongTab === "all"){
+  if (wrongTab === "all" || wrongTab === "done"){
+    var isDoneTab = wrongTab === "done";
     var filters = [
       {k:"all", label:"全部（" + allIds.length + "）"},
       {k:"todo", label:"待练习（" + allTodo + "）"},
       {k:"done", label:"已攻克（" + allDone + "）"}
     ];
-    html += '<div class="chips" id="awFilterChips">';
-    filters.forEach(function(f){
-      html += '<button class="chip' + (allWrongFilter === f.k ? " on" : "")
-        + '" type="button" data-awfilter="' + f.k + '">' + f.label + '</button>';
-    });
-    html += '</div><div id="allWrongList">';
-    var shown = allIds.filter(function(id){
+    if (isDoneTab){
+      html += '<div class="btnrow">'
+        + '<button class="pill primary" id="btnDoneAll" type="button"' + (doneIds.length ? "" : " disabled")
+        + '>重练全部已攻克（' + doneIds.length + '）</button>'
+        + '<button class="pill" id="btnDoneShuffle" type="button"' + (doneIds.length ? "" : " disabled")
+        + '>打乱重练</button></div>';
+    } else {
+      html += '<div class="chips" id="awFilterChips">';
+      filters.forEach(function(f){
+        html += '<button class="chip' + (allWrongFilter === f.k ? " on" : "")
+          + '" type="button" data-awfilter="' + f.k + '">' + f.label + '</button>';
+      });
+      html += '</div>';
+    }
+    html += '<div id="allWrongList">';
+    var shown = isDoneTab ? doneIds.slice() : allIds.filter(function(id){
       if (allWrongFilter === "todo") return isWrong(id);
       if (allWrongFilter === "done") return !isWrong(id);
       return true;
     });
-    if (!allIds.length){
+    if (isDoneTab && !doneIds.length){
+      html += '<div class="empty">还没有攻克的题。错题连对 4 次攻克后会收进这里，痕迹一直保留。</div>';
+    } else if (!allIds.length){
       html += '<div class="empty">还没有错过题。做题时答错或点「不会，看答案」的题会自动收进来，攻克后也保留在这里回看。</div>';
     } else if (!shown.length){
       html += '<div class="empty">这个筛选下没有题，换个筛选试试。</div>';
@@ -2191,7 +2290,8 @@ function renderWrong(){
             + '<div class="group-title"><button class="group-toggle" type="button" data-collapse="'
             + sKey + '" aria-expanded="' + ariaExp(sKey) + '"><span class="arrow">▾</span>'
             + '<span>' + esc(setDirName(en.idx, en.set)) + '</span>'
-            + '<span class="n">' + group.length + ' 道</span></button></div>'
+            + '<span class="n">' + group.length + ' 道</span></button><span class="spacer"></span>'
+            + '<button class="pill small" data-awgroup="' + en.idx + '" type="button">练这一组</button></div>'
             + '<div class="collapse-body">';
           group.forEach(function(id){ html += allWrongCardHtml(id); });
           html += '</div></div>';
@@ -2203,11 +2303,27 @@ function renderWrong(){
     $("viewRoot").innerHTML = html;
     bindWrongTabs();
     bindCollapsibles($("viewRoot"));
-    var chips = $("awFilterChips").querySelectorAll("[data-awfilter]");
+    var chips = $("awFilterChips") ? $("awFilterChips").querySelectorAll("[data-awfilter]") : [];
     for (var ci = 0; ci < chips.length; ci++){
       chips[ci].addEventListener("click", function(){
         allWrongFilter = this.getAttribute("data-awfilter");
         renderWrong();
+      });
+    }
+    var doneAll = $("btnDoneAll"), doneSh = $("btnDoneShuffle");
+    if (doneAll) doneAll.addEventListener("click", function(){
+      startPractice("已攻克重练", doneIds, 0, false, true);
+    });
+    if (doneSh) doneSh.addEventListener("click", function(){
+      startPractice("已攻克重练（打乱）", shuffle(doneIds), 0, false, true);
+    });
+    var awg = $("viewRoot").querySelectorAll("[data-awgroup]");
+    for (var gi = 0; gi < awg.length; gi++){
+      awg[gi].addEventListener("click", function(){
+        var si = parseInt(this.getAttribute("data-awgroup"), 10);
+        var group = shown.filter(function(id){ return QMAP[id].setIdx === si; });
+        startPractice((isDoneTab ? "已攻克重练 · " : "错题重练 · ") + SETS[si].name + setLabel(si),
+                      group, 0, false, true);
       });
     }
     var list = $("allWrongList");
@@ -2223,7 +2339,7 @@ function renderWrong(){
       var id = card.getAttribute("data-id");
       var act = el.getAttribute("data-aw-act");
       if (act === "practice"){
-        startPractice("错题重练", [id], 0, false, true);
+        startPractice(isDoneTab ? "已攻克重练" : "错题重练", shown, Math.max(0, shown.indexOf(id)), false, true);
       } else if (act === "fav"){
         var t = qst(id); t.fav = !t.fav; t.favAt = Date.now(); save();
         var y = window.scrollY || 0;
@@ -2231,8 +2347,9 @@ function renderWrong(){
       } else if (act === "remove"){
         var t2 = qst(id);
         t2.s = t2.att > 0 ? "right" : null; t2.streak = 0; t2.due = null; t2.coreAt = Date.now();
+        t2.traceOff = Date.now();
         save();
-        toast("已移出错题集，全部错题里还能回看");
+        toast("已移出错题集，痕迹已清除");
         var y2 = window.scrollY || 0;
         renderWrong(); refreshChrome(); window.scrollTo(0, y2);
       }
@@ -2378,8 +2495,9 @@ function renderSearch(kw){
     html += '<button class="search-item" type="button" data-id="' + esc(id) + '">'
       + '<span class="stem">' + stem + '</span>'
       + '<span class="meta" style="display:block">' + esc(e.set.name) + ' · 第' + q.n + '题 · ' + TYPE_LABEL[q.type]
-      + (st && st.s === "wrong" ? ' · <span style="color:var(--red-ink);font-weight:700">错题</span>' : '')
-      + (st && st.s === "right" ? ' · <span style="color:var(--green)">已答对</span>' : '')
+      + (st && st.s === "wrong" ? ' · <span style="color:var(--red-ink);font-weight:700">错题 · 连对 ' + (st.streak||0) + '/4</span>' : '')
+      + (isConquered(id) ? ' · <span style="color:var(--green);font-weight:700">已攻克 · 曾错过 ' + (st.bad||0) + ' 次</span>'
+         : (st && st.s === "right" ? ' · <span style="color:var(--green)">已答对</span>' : ''))
       + '</span></button>';
   });
   $("viewRoot").innerHTML = html;
@@ -2406,11 +2524,7 @@ var BANK_STATUS = [
   {k:"fav", label:"收藏"},
   {k:"conquered", label:"已攻克"}
 ];
-/* 已攻克：曾经错过、现在已答对并移出错题集（连对 4 次攻克或手动移除） */
-function isConquered(id){
-  var t = peek(id);
-  return !!(t && t.s === "right" && t.bad > 0);
-}
+/* isConquered 定义在 peek 附近（错过痕迹一节） */
 function bankMatches(){
   var kw = bankFilter.kw.trim().toLowerCase();
   return idsWhere(function(id, q){
@@ -2437,7 +2551,7 @@ function bankItemHtml(id){
     meta += '<span>还没做过</span>';
   } else {
     meta += '<span>做过 ' + (t.att||0) + ' 次 · 对 ' + (t.ok||0) + '</span>'
-      + '<span' + (t.bad > 0 ? ' class="bad"' : '') + '>错过 ' + (t.bad||0) + ' 次</span>'
+      + (t.traceOff ? '' : '<span' + (t.bad > 0 ? ' class="bad"' : '') + '>错过 ' + (t.bad||0) + ' 次</span>')
       + (t.s === "wrong" ? '<span class="streak">连对 ' + (t.streak||0) + '/4</span>' : '')
       + (t.s === "wrong" && !(t.att > 0) ? '<span>手动加入错题集</span>' : '')
       + (isConquered(id) ? '<span class="done-tag">已攻克</span>' : '')
