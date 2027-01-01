@@ -1809,8 +1809,13 @@ function syncPanelScroll(){
     cells.scrollTop = relBottom - cells.clientHeight + 8;
 }
 function panelHtml(){
-  /* 题号底色：错过的题背景一直红色，不因攻克或本组答对变绿；从没错过且答对才绿，
-     未答白，本组刚答错红。左上小标：红「错」=错过未攻克，「✔」=已攻克，痕迹不消失。 */
+  /* 题号底色分模式：
+     普通练习（小节/整章/收藏/随机）：错过的题背景一直红色，不因攻克或本组答对变绿；
+       从没错过且答对才绿，未答白，本组刚答错红。
+     错题练习（今日练习 today / 错题重练 fresh）：底色按本次判分，本次答对绿、
+       本次答错红、还没练白，这样能看出这次练得怎么样。
+     左上小标两种模式都保留：红「错」=错过未攻克，「✔」=已攻克，痕迹不消失。 */
+  var wrongMode = practice.mode === "today" || practice.mode === "fresh";
   var done = 0, wrong = 0, un = 0;
   practice.ids.forEach(function(id){
     var j = practice.judged[id];
@@ -1825,7 +1830,9 @@ function panelHtml(){
     }
     var t = peek(id), j = practice.judged[id], cls = "cell";
     var trace = traceKind(t);
-    if (trace) cls += " wrong";                    /* 错过恒红，攻克/本组答对不变绿 */
+    if (wrongMode){
+      if (j) cls += j.ok ? " right" : " wrong";    /* 错题练习：底色看本次对错 */
+    } else if (trace) cls += " wrong";             /* 普通练习：错过恒红 */
     else if (j) cls += j.ok ? " right" : " wrong"; /* 从没错过且答对才绿 */
     if (i === practice.idx) cls += " cur";
     var e = QMAP[id];
@@ -1847,11 +1854,15 @@ function panelHtml(){
     + '<div class="counts">' + countsHtml + '</div>'
     + '<div class="cells" id="cells">' + cells + '</div>'
     + '<div class="legend">'
-    + '<span><i style="background:var(--bg);border:1px solid var(--line2)"></i>未答</span>'
-    + '<span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>答对（从没错过）</span>'
+    + (wrongMode
+      ? '<span><i style="background:var(--bg);border:1px solid var(--line2)"></i>未练</span>'
+        + '<span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>本次答对</span>'
+        + '<span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>本次答错</span>'
+      : '<span><i style="background:var(--bg);border:1px solid var(--line2)"></i>未答</span>'
+        + '<span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>答对（从没错过）</span>'
+        + '<span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>错过（一直红）</span>')
     + '<span><i style="border:2px solid var(--cur-line)"></i>当前题</span>'
     + '<span style="color:var(--star)">★</span><span style="margin-left:-8px">收藏</span>'
-    + '<span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>错过（一直红）</span>'
     + '<span><span class="legend-wrong">错</span>未攻克</span>'
     + '<span><span class="legend-conquered">✔</span>已攻克</span></div>'
     + '<div class="pbtns"><button class="pill small" id="nextUnBtn" type="button" data-pact="nextun">'
